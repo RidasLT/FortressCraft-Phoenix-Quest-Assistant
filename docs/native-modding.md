@@ -1,5 +1,7 @@
 # Native mod development notes · FortressCraft Phoenix 1.00d
 
+For other mods, see the [modding knowledge index](modding-knowledge/README.md) for build-specific evidence, community examples and open questions.
+
 These notes distinguish the behavior observed on Windows with Unity 6000.2.7f2 from assumptions that need retesting on a new game build. They describe the shipped source, not a replacement SDK. No game assemblies, extracted textures, decompiled code, player logs or save data are required in Git.
 
 ## Discovery and registration
