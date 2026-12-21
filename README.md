@@ -2,7 +2,7 @@
 
 A native, client-side mod that shows the ingredients for a supported objective directly below the game's quest tracker. Each row compares what you carry with what one craft or machine cycle needs. Quest Assistant reads the game state; it does not change progression, inventory or saves.
 
-![In-game Quest Assistant v0.1.1 showing nine Basic Conveyor Belts, no Tin Plates and no Copper Wire](docs/screenshots/quest-assistant-v0.1.1.png)
+![In-game Quest Assistant v0.1.1 showing nine Basic Conveyor Belts, no Tin Plates and no Copper Wire](docs/screenshots/FortressCraft%20Phoenix%20Quest%20Assistant.png)
 
 *Actual in-game capture · v0.1.1 · Chapter 2, Conveyor Crafter · cropped from 3840 × 2160 gameplay.*
 
