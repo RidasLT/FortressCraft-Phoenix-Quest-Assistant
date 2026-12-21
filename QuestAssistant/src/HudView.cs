@@ -34,7 +34,15 @@ namespace InferSSD
             Add(title);
         }
 
-        internal void Show(QuestEngine.Recipe recipe, Rect tracker, Rect screen)
+        // Hide or reveal the retained tree; writes the style only on a real change.
+        internal void SetShown(bool visible)
+        {
+            var display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            if (style.display.value != display || style.display.keyword != StyleKeyword.Undefined)
+                style.display = display;
+        }
+
+        internal void Show(QuestEngine.Recipe recipe, Rect tracker, Rect screen, HotbarAnchor hotbar)
         {
             if (shown != recipe)
             {
@@ -56,13 +64,15 @@ namespace InferSSD
             }
             for (int i = 0; i < recipe.Rows.Count; i++) rows[i].Refresh();
 
-            float width = Mathf.Min(screen.width, tracker.width);
+            // Fixed bottom-right anchor: the bottom edge sits on the native hotbar's bottom edge and the
+            // right margin matches the mission tracker, so extra rows grow the panel upward only.
             float h = resolvedStyle.height;
             if (!(h > 0)) h = 60 + 28 * recipe.Rows.Count;
-            style.width = width;
-            style.left = Mathf.Clamp(tracker.center.x - width / 2, 0, screen.width - width);
-            style.top = Mathf.Clamp(tracker.yMax + 8, 0, Mathf.Max(0, screen.height - h));
-            style.display = DisplayStyle.Flex;
+            var place = HudLayout.Place(screen.width, screen.height, tracker.xMax - screen.x, tracker.width, h, hotbar);
+            style.width = place.Width;
+            style.right = place.Right;
+            style.bottom = place.Bottom;
+            SetShown(true);
         }
 
         private static Label Text(string text, int size, Color color, bool bold)

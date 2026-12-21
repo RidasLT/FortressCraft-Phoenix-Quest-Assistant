@@ -11,7 +11,7 @@ namespace InferSSD
             if (!Application.isBatchMode && overlay == null)
             {
                 overlay = gameObject.AddComponent<UIOverlay>();
-                Debug.Log("[QuestAssistant] UI Toolkit v0.1.2 registered");
+                Debug.Log("[QuestAssistant] UI Toolkit v0.1.3 registered");
             }
             return new ModRegistrationData();
         }
