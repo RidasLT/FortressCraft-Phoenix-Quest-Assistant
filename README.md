@@ -1,16 +1,22 @@
 # FortressCraft Phoenix · Quest Assistant
 
-A native, client-side mod that shows the ingredients for a supported objective directly below the game's quest tracker. Each row compares what you carry with what one craft or machine cycle needs. Quest Assistant reads the game state; it does not change progression, inventory or saves.
+A native, client-side mod that shows the ingredients for a supported objective directly below the game's quest tracker. Each row compares what you carry with the inputs needed for the remaining supported objective, or one craft when the remaining quantity is unknown. Quest Assistant reads the game state; it does not change progression, inventory or saves.
 
-![In-game Quest Assistant v0.1.1 showing nine Basic Conveyor Belts, no Tin Plates and no Copper Wire](docs/screenshots/FortressCraft%20Phoenix%20Quest%20Assistant.png)
+![Quest Assistant v0.1.2 promotional cover](docs/screenshots/FortressCraft%20Phoenix%20Quest%20Assistant.png)
 
-*Actual in-game capture · v0.1.1 · Chapter 2, Conveyor Crafter · cropped from 3840 × 2160 gameplay.*
+[Subscribe on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860583670) · [Build from source](#build-and-stage) · [Run regression checks](#regression-checks)
+
+## In-game screenshot
+
+![In-game v0.1.2: Basic Conveyor Belt 9/5 in green, Tin Plate 2/5 and Copper Wire 1/5 in red](docs/screenshots/quest-assistant-v0.1.2.png)
+
+*Actual in-game capture · v0.1.2 · Chapter 2, Conveyor Crafter · cropped from 3840 × 2160 gameplay.*
 
 ## Reading the HUD
 
-- **Held / required:** green with a checkmark means enough for one cycle. Red means a shortage. A question mark means the count could not be resolved.
-- **Machine inputs:** the pictured objective needs one Basic Conveyor Belt, one Tin Plate and one Copper Wire **per belt**. The game's own counter tracks mission progress. The HUD does not count items already supplied to the machine.
-- **Crafting and placement:** when the objective matches a recipe, the panel shows its costs, not the cost of all remaining quest steps.
+- **Held / required:** green with a checkmark means enough for the quantity in the heading. Red means a shortage. A question mark means the count could not be resolved.
+- **Machine inputs:** the pictured objective needs one Basic Conveyor Belt, one Tin Plate and one Copper Wire **per belt**. In v0.1.2, 0/5 requires five of each and 2/5 requires three of each. This is the gross input cost of remaining production, not a count of materials in shared hoppers or already in flight.
+- **Crafting and placement:** “quest: N to make” accounts for output per batch. Finished stock is credited for supported inventory and placement goals, not production counters. “per craft” is a single recipe, not a quest total.
 - **Native presentation:** the panel uses the game's item icons, follows the tracker and adjusts to the number of ingredients. Inventory counts refresh four times per second while the HUD is active.
 
 ## Compatibility and verification
@@ -25,6 +31,8 @@ A native, client-side mod that shows the ingredients for a supported objective d
 HUD rendering and the three pictured item icons are **confirmed in-game**. End-to-end quest progression and repeated world → MainMenu → world transitions still need final verification. Other builds, locales and display configurations have not been certified.
 
 ## Installation
+
+For Steam, subscribe to the Workshop item and enable Quest Assistant in Mods. Do not enable a local copy alongside the subscription. For manual installation, follow the steps below.
 
 This is a source repository. [Build the plugin](#build-and-stage) first, or use an already built Quest Assistant DLL. The [package template](package/InferSSD.QuestAssistant/1/) contains the manifest only until you stage the DLL.
 
@@ -42,7 +50,7 @@ This is a source repository. [Build the plugin](#build-and-stage) first, or use 
 
 4. Check that **Quest Assistant** is enabled in the Mods menu. Enter a world with a supported objective. The panel is hidden when no displayed objective resolves to ingredients.
 
-Do not install into LocalLow, the Steam game directory or Workshop content. The numeric directory **1** matches the manifest version; **v0.1.1** is the source release tag.
+Do not install into LocalLow, the Steam game directory or Workshop content. The numeric directory **1** matches the manifest version; **v0.1.2** is the source release tag.
 
 ## Build and stage
 
@@ -80,16 +88,29 @@ foreach ($file in 'mod.config', 'plugin_InferSSD.QuestAssistant.dll') {
 
 Close the game. Move only `InferSSD.QuestAssistant` out of the local Mods directory. To roll back, restore the previous mod folder in its place. No game files, worlds or other mods need to be changed.
 
+## Regression checks
+
+Run from the repository root in a fresh PowerShell 7.4+ process, with the game installed. Adjust the path to your installation:
+
+```powershell
+pwsh -NoProfile -File ./tests/QuestQuantities.ps1 -GamePath 'X:\Steam\steamapps\common\FortressCraft  Phoenix'
+```
+
+Expect 22 PASS lines. The script compiles the actual quantity resolver against simulated inventory and machine interfaces. It reads the installed English mission and recipe XML without starting Unity. Cases cover progress, inventory changes, completion, batch rounding and missing or invalid quantities. These checks do not exercise rendering or scene changes.
+
 ## Known limitations
 
+This mod is in early development and may contain bugs. Unsupported objectives can show per-craft costs or no panel.
+
 - Recognition uses English mission text, not a universal quest ID. Unrecognized tasks can yield no panel; overlapping names can select the wrong recipe.
-- Machine supply has a specific Chapter 2 Conveyor Crafter rule. Other supply tasks are not treated as requests to craft the machine.
+- Quantity rules cover Chapter 2 belts and copper coils, Chapter 4 extractor motors and vein analysers, Chapter 6 lift controller blocks and Chapter 9 strike controller components. Unrecognized supply tasks do not imply crafting the machine.
 - A previous build logged an NGUI exception on returning to MainMenu. Its trigger remains unconfirmed; a clean application exit does not verify this transition.
 
 ## Version history
 
 | Version | Changes |
 | --- | --- |
+| **v0.1.2** | Remaining quest requirements, automatic recalculation and whole-batch yields. Chapter 2 belt quantities and colors confirmed in-game. |
 | **v0.1.1** | Compact industrial panel, native atlas icons, live color-coded quantities, checkmarks and adaptive ingredient rows. |
 | **v0.1.0** | Working UI Toolkit overlay, quest and recipe matching, inventory counts and Chapter 2 input handling. Local backup retained separately. |
 
