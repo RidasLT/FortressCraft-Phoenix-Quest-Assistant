@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -5,14 +6,21 @@ using UnityEngine.UIElements;
 namespace InferSSD
 {
     // One retained tree per world. Only quantities change on a normal inventory tick.
+    // Plain crafting objectives keep the v0.1.3 layout (title + ingredient rows). A production chain adds
+    // compact captioned sections below the materials: Insert into, Collect/Produce and, when the game
+    // names one, Destination. Sections without data stay display:none.
     internal sealed class HudView : VisualElement
     {
         private static readonly Color Aqua = new Color32(43, 244, 222, 255);
         private static readonly Color Good = new Color32(85, 255, 126, 255);
         private static readonly Color Short = new Color32(255, 100, 120, 255);
         private static readonly Color Muted = new Color32(165, 224, 236, 255);
-        private readonly ResearchIconAtlas atlas = Resources.Load<ResearchIconAtlas>("ResearchIconAtlas");
+        private static readonly Color CaptionColor = new Color32(98, 226, 222, 255);
+        private readonly Icons icons = new Icons();
         private readonly Label title;
+        private readonly Caption materials, machineCaption, outputCaption, destinationCaption;
+        private readonly VisualElement materialRows = new VisualElement { pickingMode = PickingMode.Ignore };
+        private readonly Row machineRow = new Row(false), outputRow = new Row(false), destinationRow = new Row(false);
         private readonly List<Row> rows = new List<Row>();
         private QuestEngine.Recipe shown;
 
@@ -32,42 +40,80 @@ namespace InferSSD
             title.style.minHeight = 25;
             title.style.whiteSpace = WhiteSpace.Normal;
             Add(title);
+            Add(materials = new Caption("REQUIRED MATERIALS"));
+            Add(materialRows);
+            Add(machineCaption = new Caption("INSERT INTO"));
+            Add(machineRow);
+            Add(outputCaption = new Caption("COLLECT"));
+            Add(outputRow);
+            Add(destinationCaption = new Caption("DESTINATION"));
+            Add(destinationRow);
+            foreach (var e in new VisualElement[] { materials, machineCaption, machineRow, outputCaption, outputRow, destinationCaption, destinationRow })
+                Display(e, false);
         }
 
         // Hide or reveal the retained tree; writes the style only on a real change.
-        internal void SetShown(bool visible)
+        internal void SetShown(bool visible) => Display(this, visible);
+
+        private static void Display(VisualElement e, bool visible)
         {
             var display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (style.display.value != display || style.display.keyword != StyleKeyword.Undefined)
-                style.display = display;
+            if (e.style.display.value != display || e.style.display.keyword != StyleKeyword.Undefined)
+                e.style.display = display;
         }
 
         internal void Show(QuestEngine.Recipe recipe, Rect tracker, Rect screen, HotbarAnchor hotbar)
         {
+            bool chain = recipe.Machine != null;
             if (shown != recipe)
             {
-                title.text = recipe.Title;
                 while (rows.Count < recipe.Rows.Count)
                 {
                     var row = new Row(rows.Count > 0);
                     rows.Add(row);
-                    Add(row);
+                    materialRows.Add(row);
                 }
                 for (int i = 0; i < rows.Count; i++)
                 {
                     bool visible = i < recipe.Rows.Count;
-                    rows[i].style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (visible) rows[i].Bind(recipe.Rows[i], atlas);
+                    Display(rows[i], visible);
+                    if (visible) rows[i].Bind(recipe.Rows[i], icons);
                 }
+                // Chain: the captioned materials header replaces the v0.1.3 title line.
+                title.text = recipe.Title;
+                Display(title, !chain);
+                Display(materials, chain);
+                materials.Detail = chain ? recipe.Scope : null;
+                Display(machineCaption, chain);
+                Display(machineRow, chain);
+                if (chain) machineRow.Bind(recipe.Machine, icons);
+                bool output = chain && recipe.Output != null;
+                Display(outputCaption, output);
+                Display(outputRow, output);
+                if (output)
+                {
+                    // Collect: held in the inventory, as the mission checks it. Produce: the mission's own
+                    // production counter, or no reliable quantity at all.
+                    outputCaption.Text = recipe.Output.Target >= 0 && !recipe.Output.FromCounter ? "COLLECT" : "PRODUCE";
+                    outputRow.Bind(recipe.Output, icons);
+                }
+                bool destination = chain && recipe.Destination != null;
+                Display(destinationCaption, destination);
+                Display(destinationRow, destination);
+                if (destination) destinationRow.Bind(recipe.Destination, icons);
                 shown = recipe;
-                Debug.Log($"[QuestAssistant] {Screen.width}x{Screen.height} tracker={tracker} {recipe.Title} rows={recipe.Rows.Count}");
+                Debug.Log($"[QuestAssistant] {Screen.width}x{Screen.height} tracker={tracker} {recipe.Title} rows={recipe.Rows.Count}" +
+                    (chain ? $" machine={recipe.Machine.Name} output={recipe.Output?.Name} target={recipe.Output?.Target}" +
+                        $"{(recipe.Output?.FromCounter == true ? " counter" : "")} destination={recipe.Destination?.Name ?? "-"}" : ""));
             }
             for (int i = 0; i < recipe.Rows.Count; i++) rows[i].Refresh();
+            if (chain) outputRow.Refresh();
 
             // Fixed bottom-right anchor: the bottom edge sits on the native hotbar's bottom edge and the
-            // right margin matches the mission tracker, so extra rows grow the panel upward only.
+            // right margin matches the mission tracker, so extra rows and sections grow the panel upward only.
             float h = resolvedStyle.height;
-            if (!(h > 0)) h = 60 + 28 * recipe.Rows.Count;
+            if (!(h > 0)) h = HudLayout.EstimatedHeight(recipe.Rows.Count,
+                chain ? 1 + (recipe.Output != null ? 1 : 0) + (recipe.Destination != null ? 1 : 0) : 0);
             var place = HudLayout.Place(screen.width, screen.height, tracker.xMax - screen.x, tracker.width, h, hotbar);
             style.width = place.Width;
             style.right = place.Right;
@@ -88,6 +134,83 @@ namespace InferSSD
             return label;
         }
 
+        // Section caption: a small uppercase label, optionally with a right-aligned muted detail.
+        private sealed class Caption : VisualElement
+        {
+            private readonly Label text = Text("", 12, CaptionColor, true);
+            private readonly Label detail = Text("", 12, Muted, false);
+
+            internal Caption(string caption)
+            {
+                pickingMode = PickingMode.Ignore;
+                style.flexDirection = FlexDirection.Row;
+                style.alignItems = Align.Center;
+                style.height = HudLayout.CaptionHeight;
+                style.marginLeft = 9;
+                style.marginRight = 9;
+                text.text = caption;
+                text.style.flexGrow = 1;
+                Add(text);
+                detail.style.unityTextAlign = TextAnchor.MiddleRight;
+                Add(detail);
+            }
+
+            internal string Text { set { if (text.text != value) text.text = value; } }
+            internal string Detail { set { if (detail.text != (value ?? "")) detail.text = value ?? ""; } }
+        }
+
+        // Native icons only: the item sprite or block icon, then an explicit native key (RecipeSet.Icon).
+        // ResearchIconAtlas.Resolve silently substitutes "NoIcon", so a key counts only when the atlas or
+        // a mod BlockPreview really holds it; otherwise the slot stays empty. Built once per world.
+        internal sealed class Icons
+        {
+            private readonly ResearchIconAtlas atlas = Resources.Load<ResearchIconAtlas>("ResearchIconAtlas");
+            private readonly HashSet<string> keys = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+            private readonly HashSet<string> reported = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+
+            internal Icons()
+            {
+                if (atlas?.Entries == null) return;
+                foreach (var entry in atlas.Entries) if (!string.IsNullOrEmpty(entry.Name)) keys.Add(entry.Name);
+            }
+
+            internal bool Resolve(IconRef icon, string label, out Texture2D texture, out Rect uv)
+            {
+                texture = null;
+                uv = default;
+                if (atlas == null || atlas.Texture == null || atlas.Entries == null) return false;
+                string native = NativeKey(icon);
+                if (Try(native, out texture, out uv) || Try(icon.Key, out texture, out uv)) return true;
+                string missing = native ?? icon.Key ?? "<none>";
+                if (reported.Add(label + "|" + missing))
+                    Debug.LogWarning($"[QuestAssistant] no native icon for {label} (key {missing}); slot left empty");
+                return false;
+            }
+
+            private bool Try(string key, out Texture2D texture, out Rect uv)
+            {
+                texture = null;
+                uv = default;
+                if (string.IsNullOrWhiteSpace(key)) return false;
+                var previews = ModManager.mBlockPreviewTexturesByKey;
+                if (!keys.Contains(key) && (previews == null || !previews.ContainsKey(key))) return false;
+                atlas.Resolve(key, out texture, out uv);
+                return texture != null && uv.width > 0 && uv.height > 0;
+            }
+
+            // Same keys as ShortcutHotbarView / InventoryToolkitSurface.
+            private static string NativeKey(IconRef icon)
+            {
+                if (icon.ItemType >= 0)
+                    return ItemEntry.mEntries != null && icon.ItemType < ItemEntry.mEntries.Length && ItemEntry.mEntries[icon.ItemType] != null
+                        ? ItemManager.GetItemIcon(icon.ItemType) : null;
+                if (icon.CubeType != 0 && TerrainData.mEntries != null && icon.CubeType < TerrainData.mEntries.Length &&
+                    TerrainData.mEntries[icon.CubeType] != null)
+                    return TerrainData.GetIconNameForValue(icon.CubeType, icon.CubeValue);
+                return null;
+            }
+        }
+
         private sealed class Row : VisualElement
         {
             private readonly Label item = Text("", 15, Color.white, true);
@@ -95,6 +218,7 @@ namespace InferSSD
             private readonly Image icon = new Image { pickingMode = PickingMode.Ignore };
             private readonly VisualElement check = new VisualElement { pickingMode = PickingMode.Ignore };
             private QuestEngine.Ingredient ingredient;
+            private QuestEngine.Product product;
             private int previous;
 
             internal Row(bool separator)
@@ -102,7 +226,7 @@ namespace InferSSD
                 pickingMode = PickingMode.Ignore;
                 style.flexDirection = FlexDirection.Row;
                 style.alignItems = Align.Center;
-                style.minHeight = 28;
+                style.minHeight = HudLayout.RowHeight;
                 style.backgroundColor = (Color)new Color32(17, 36, 47, 204);
                 if (separator)
                 {
@@ -138,36 +262,57 @@ namespace InferSSD
                 Add(check);
             }
 
-            internal void Bind(QuestEngine.Ingredient input, ResearchIconAtlas atlas)
+            internal void Bind(QuestEngine.Ingredient input, Icons icons)
             {
+                Bind(input.Name, input.Icon, icons);
                 ingredient = input;
-                previous = int.MinValue;
-                item.text = input.Name;
-                icon.image = null;
-                var cost = input.Cost;
-                if (cost == null || atlas == null || atlas.Texture == null || atlas.Entries == null) return;
+            }
 
-                // Same keys and atlas UVs as ShortcutHotbarView / InventoryToolkitSurface.
-                string key = null;
-                if (cost.ItemType >= 0 && ItemEntry.mEntries != null && cost.ItemType < ItemEntry.mEntries.Length)
-                    key = ItemManager.GetItemIcon(cost.ItemType);
-                else if (cost.CubeType != 0 && TerrainData.mEntries != null && cost.CubeType < TerrainData.mEntries.Length)
-                    key = TerrainData.GetIconNameForValue(cost.CubeType, cost.CubeValue);
-                if (string.IsNullOrEmpty(key)) return;
-                atlas.Resolve(key, out var texture, out var uv);
-                if (texture == null || uv.width <= 0 || uv.height <= 0) return;
-                icon.image = texture;
-                icon.uv = uv;
+            internal void Bind(QuestEngine.Product output, Icons icons)
+            {
+                Bind(output.Name, output.Icon, icons);
+                product = output;
+            }
+
+            internal void Bind(QuestEngine.Stage stage, Icons icons) => Bind(stage.Name, stage.Icon, icons);
+
+            private void Bind(string name, IconRef source, Icons icons)
+            {
+                ingredient = null;
+                product = null;
+                previous = int.MinValue;
+                item.text = name;
+                quantity.text = "";
+                check.style.visibility = Visibility.Hidden;
+                if (icons.Resolve(source, name, out var texture, out var uv))
+                {
+                    icon.image = texture;
+                    icon.uv = uv;
+                }
+                else icon.image = null;
                 icon.MarkDirtyRepaint();
             }
 
+            // Allocation-free: one inventory read per row, a text write only when the count changes.
             internal void Refresh()
             {
-                int count = ingredient.Count;
+                int count;
+                long required;
+                if (ingredient != null)
+                {
+                    count = ingredient.Count;
+                    required = ingredient.Required;
+                }
+                else if (product != null && product.Target >= 0)
+                {
+                    count = product.Count;
+                    required = product.Target;
+                }
+                else return;
                 if (previous == count) return;
                 previous = count;
-                bool enough = ingredient.Enough(count);
-                quantity.text = $"{(count < 0 ? "?" : count.ToString())} / {ingredient.Required}";
+                bool enough = ingredient != null ? ingredient.Enough(count) : product.Enough(count);
+                quantity.text = $"{(count < 0 ? "?" : count.ToString())} / {required}";
                 quantity.style.color = count < 0 ? Muted : enough ? Good : Short;
                 check.style.visibility = enough ? Visibility.Visible : Visibility.Hidden;
             }

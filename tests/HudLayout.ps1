@@ -129,6 +129,45 @@ if ((Anchor 1920 1080 516 903 888 155 $i1).Differs($hd)) { throw 'identical anch
 if (!(Anchor 2560 1440 392 1156 1776 240 $i2).Differs($hd)) { throw 'resolution change not detected' }
 Pass 'fallback anchor, invalid measurements rejected, resolution change detected'
 
+# ---- v0.1.4: production-chain sections (Insert into, Collect/Produce, Destination) ----
+function Est([int]$rows, [int]$sections) { [InferSSD.HudLayout]::EstimatedHeight($rows, $sections) }
+foreach ($n in 0..8) { Near (Est $n 0) (RowsHeight $n) "flat estimate $n rows" }
+# Copper Coil chain: 1 material + machine, product and destination sections.
+$coil = Est 1 3
+Near $coil (25 + 10 + 28 + 20 + 3 * 48) 'coil chain estimate'
+if (!((Est 1 1) -lt (Est 1 2) -and (Est 1 2) -lt (Est 1 3) -and (Est 1 0) -lt (Est 1 1))) { throw 'sections do not add height' }
+Pass "flat estimate unchanged (60 + 28n); coil chain 1 row + 3 sections = $coil units"
+
+$base = Place 1920 1080 1892 420 (Est 1 0) $hd
+$prevTop = 1080 - $base.Bottom - (Est 1 0)
+foreach ($layout in @(@(1,1), @(1,2), @(1,3), @(2,3), @(3,3))) {
+    $h = Est $layout[0] $layout[1]
+    $p = Place 1920 1080 1892 420 $h $hd
+    Near $p.Bottom $base.Bottom "bottom with $($layout -join '/')"; Near $p.Right $base.Right "right with $($layout -join '/')"
+    $top = 1080 - $p.Bottom - $h
+    if (!($top -lt $prevTop)) { throw "top did not rise for $($layout -join '/')" }
+    $prevTop = $top
+}
+Pass "chain sections expand upward only: bottom fixed at $($base.Bottom), top -> $([math]::Round($prevTop,1)) for 3 rows + 3 sections"
+
+# Quest transitions alternate layouts; the visible bottom edge never moves (1080p and 4K panel units).
+foreach ($h in @((Est 1 3), (Est 3 0), (Est 3 2), (Est 5 0), (Est 1 3))) {
+    $p = Place 1920 1080 1892 420 $h $hd
+    Near (OurEdge $p 1080) (HotbarEdge 1080 903 155 $i1 1080) "visible edge with height $h"
+    if (1080 - $p.Bottom - $h -lt 0) { throw "chain panel top clipped at height $h" }
+}
+Pass 'chain <-> flat transitions keep the border on the hotbar edge and the top on screen'
+
+# Where the hotbar reaches under the panel (2560x1440, 5:4), the chain panel still stacks above it.
+foreach ($case in @(@($qhd, 1920), @($sq, 1350.6))) {
+    $a = $case[0]; $w = $case[1]
+    $p = Place $w 1080 ($w - 28) 420 (Est 1 3) $a
+    $hotbarTop = $a.Top * 1080
+    if (1080 - $p.Bottom -gt $hotbarTop + 0.01) { throw "chain panel overlaps hotbar at width $w" }
+    if (1080 - $p.Bottom - (Est 1 3) -lt 0) { throw "chain panel clipped at width $w" }
+}
+Pass 'chain panel stacks above an overlapping hotbar (1440p x2, 5:4) without clipping'
+
 # ---- Visibility: snapshots of the game's own state, never key presses ----
 function Hud([bool]$active = $true, [bool]$hotbar = $true, [bool]$hud = $true, [bool]$shot = $false,
              [bool]$picker = $false, [bool]$found = $true, [bool]$displayed = $true) {
@@ -187,5 +226,20 @@ Step $normal $true $false 'second world steady'
 $v.Reset()
 Step $normal $true $true 'world swap without hidden frame still refreshes'
 Pass 'world transitions: reset, hidden while loading, refresh on first visible frame'
+
+# v0.1.4 content changes (flat -> chain -> flat) happen only on visible ticks; visibility alone decides
+# hide/show, and every reappearance still triggers exactly one refresh before the panel is revealed.
+$v.Reset()
+$refreshes = 0; $contentTicks = 0
+foreach ($i in 1..20) {
+    foreach ($state in @($normal, $normal, $scanner, $rebuilding, $normal, $hudOff, $normal)) {
+        $r = $false; $shown = $v.Step($state, [ref]$r)
+        if ($r) { $refreshes++ }
+        if ($shown) { $contentTicks++ }
+        if ($shown -ne [InferSSD.HudVisibility]::Visible($state)) { throw "chain cycle $i desync" }
+    }
+}
+if ($refreshes -ne 41) { throw "expected 41 refreshes, got $refreshes" }
+Pass "chain panel: 20 scanner/HUD-off cycles, $refreshes refreshes (one per reappearance), $contentTicks visible ticks"
 
 "$script:count HUD checks passed"

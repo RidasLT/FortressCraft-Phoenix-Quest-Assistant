@@ -74,6 +74,19 @@ namespace InferSSD
         // 0.5 unit above the layout box, in the assistant's own panel units.
         internal const float OwnBorderInset = .5f;
 
+        // HudView element heights, used to estimate the panel before its first layout pass.
+        internal const float HeaderHeight = 25, TitleHeight = 25, BottomPadding = 10, RowHeight = 28, CaptionHeight = 20;
+
+        // Plain recipe: header, title and rows. Production chain: the materials caption replaces the title,
+        // and each further section (machine, product, destination) adds a caption and one row.
+        internal static float EstimatedHeight(int rows, int chainSections)
+        {
+            float h = HeaderHeight + BottomPadding + RowHeight * Math.Max(0, rows);
+            return chainSections > 0
+                ? h + CaptionHeight + (CaptionHeight + RowHeight) * chainSections
+                : h + TitleHeight;
+        }
+
         // screen: the assistant panel root. trackerRight/trackerWidth: the native mission row, same panel units.
         internal static HudPlacement Place(float screenWidth, float screenHeight, float trackerRight,
             float trackerWidth, float panelHeight, HotbarAnchor hotbar)

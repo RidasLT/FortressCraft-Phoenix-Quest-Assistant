@@ -20,6 +20,8 @@
 
 **VERIFIED STATIC** — A narrower alternative to importing a new atlas exists. `ModManager.LoadBlockPreviewIconData` indexes `BlockPreview/*.png` under the loaded mod directory by case-insensitive basename. A collision can replace an entry. `ConvertBlockPreviewIconsToTextures` decodes the images with LoadImage. Resolution checks these before atlas entries and uses the full UV rectangle (0,0,1,1). Namespace keys, not just filenames in different folders.
 
+**VERIFIED STATIC** — `ResearchIconAtlas.Resolve` substitutes the NoIcon rectangle for an unknown key, so a resolved texture is not proof of a match. Test membership in `atlas.Entries` (public) or `ModManager.mBlockPreviewTexturesByKey` first. Machine blocks of the Ore Smelter, Refinery and Blast Furnace sets have no IconName of their own and default to the block name; `RecipeSet.Icon` is the native alternative the Handbook uses. Quest Assistant v0.1.4 tries the item/block key, then RecipeSet.Icon, then leaves the slot empty. The atlas entry list can be read from data.unity3d with [tests/AtlasKeys.py](../../tests/AtlasKeys.py).
+
 **UNVERIFIED** — Test a unique key, missing key and reload in each target window. This lookup does not prove arbitrary sprites, terrain faces or every menu accepts custom images.
 
 ## Progress, recipes and inventory
@@ -29,5 +31,7 @@
 **VERIFIED STATIC** — For inventory objectives deduct owned outputs; for placement distinguish already placed progress from stock still available. Chapter 4 uses Extractor_Motor and WaypointMachine value 1 despite the display wording. A construction footprint is not a progress counter. For known positive yield multiply each cost by `ceil(remaining outputs / CraftedAmount)`; hide at zero. With uncertain progress or yield label a single craft, or omit an unknown recipe.
 
 **VERIFIED STATIC** — Read `WorldScript.mLocalPlayer.mInventory`. For nonnegative ItemType use `GetItemCount(id, false, false)`; for nonzero CubeType use `GetCubeTypeCountValue(type, value)`. Cache linked costs per world, not inventory numbers. Unknown is not zero.
+
+**VERIFIED STATIC** — Missions have no data definition: MissionManager composes `MISSION_*` strings in code and tests progress there. For machine objectives, derive machine, product, destination and target from RecipeSet.MachineKey, GenericAutoCrafter entries and recipe costs, and trust a quest number only when it equals a native cost. See [v0.1.4 production chains](../native-modding.md#v014-production-chains).
 
 **VERIFIED IN-GAME** — At 0/5 the owner saw Basic Conveyor Belt 9/5 green, Tin Plate 2/5 and Copper Wire 1/5 red. The older 9/1 was a correct single cycle but wrong quest denominator. **UNVERIFIED** — all other progression branches, localization variants and attribution of in-flight materials.

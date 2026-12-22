@@ -25,7 +25,48 @@ namespace InferSSD
         {
             internal readonly string Title;
             internal readonly List<Ingredient> Rows = new List<Ingredient>();
+            // Production chain sections; Machine is null for a plain crafting objective (v0.1.3 layout).
+            internal Stage Machine, Destination;
+            internal Product Output;
+            internal string Scope;
             internal Recipe(string title) => Title = title;
+        }
+
+        // A machine or destination: a native name and icon, no quantity.
+        internal sealed class Stage
+        {
+            internal readonly string Name;
+            internal readonly IconRef Icon;
+            internal Stage(string name, IconRef icon)
+            {
+                Name = name;
+                Icon = icon;
+            }
+        }
+
+        // The chain's product. Target < 0: the game gives no reliable quantity, so none is shown.
+        // FromCounter: progress comes from the mission's own counter (produced items), not the inventory.
+        internal sealed class Product
+        {
+            internal readonly string Name;
+            internal readonly IconRef Icon;
+            internal readonly long Target;
+            internal readonly bool FromCounter;
+            private readonly CraftData source;
+            private readonly int done;
+
+            internal Product(CraftData source, long target, bool fromCounter, int done)
+            {
+                this.source = source;
+                Name = source.CraftedName ?? source.CraftedKey;
+                Icon = IconRef.Of(source);
+                Target = target;
+                FromCounter = fromCounter;
+                this.done = done;
+            }
+
+            internal int Count => Target < 0 ? -1 : FromCounter ? done : Held(source);
+            internal bool Enough(int count) => Target >= 0 && count >= 0 && count >= Target;
         }
 
         internal sealed class Ingredient
@@ -40,6 +81,7 @@ namespace InferSSD
                 Required = required;
             }
 
+            internal IconRef Icon => IconRef.Of(Cost);
             internal int Count => Cost == null ? -1 : GetPlayerItemCount(Cost);
             internal bool Enough(int count) => count >= 0 && count >= Required;
         }
@@ -52,6 +94,9 @@ namespace InferSSD
             internal readonly string Name;
             internal readonly int? Remaining;
             internal readonly bool CreditInventory;
+            internal ProductionChain Chain;
+            // Mission counter (done / total) when the objective has one, e.g. "Belts: 2/5".
+            internal int? Done, Total;
 
             internal Objective(CraftData source, string name, int? remaining = null, bool creditInventory = false)
             {
@@ -65,47 +110,45 @@ namespace InferSSD
             {
                 if (!Remaining.HasValue || Source.CraftedAmount <= 0) return null;
                 if (!CreditInventory) return Remaining;
-                var inventory = WorldScript.mLocalPlayer.mInventory;
-                int held = Source.CraftableItemType >= 0
-                    ? inventory.GetItemCount(Source.CraftableItemType, false, false)
-                    : Source.CraftableCubeType != 0
-                        ? inventory.GetCubeTypeCountValue(Source.CraftableCubeType, Source.CraftableCubeValue)
-                        : -1;
+                int held = Held(Source);
                 return held < 0 ? null : Math.Max(0, Remaining.Value - held);
             }
         }
 
-        private string lastText;
-        private Objective objective;
-        private Recipe cached;
-        private int? lastToMake;
-
-        internal void Clear()
+        // One entry per mission text, negative results included, so a tick never re-resolves a text it has
+        // already seen (v0.1.3 re-scanned every recipe for each unsupported row on every refresh).
+        private sealed class Entry
         {
-            lastText = null;
-            objective = null;
-            cached = null;
-            lastToMake = null;
+            internal Objective Objective;
+            internal Recipe Cached;
+            internal int? LastToMake;
         }
+
+        private const int MaxEntries = 32;
+        private readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+
+        // Number of mission texts resolved against native data since construction (diagnostics and tests).
+        internal int Resolutions { get; private set; }
+
+        internal void Clear() => entries.Clear();
 
         internal Recipe Describe(string text)
         {
             if (string.IsNullOrWhiteSpace(text) || CraftData.mRecipesForSet == null) return null;
-            if (text != lastText || objective == null)
+            if (!entries.TryGetValue(text, out var entry))
             {
-                Clear();
-                objective = Resolve(text);
-                if (objective?.Source?.Costs == null || objective.Source.Costs.Count == 0)
-                {
-                    objective = null;
-                    return null;
-                }
-                lastText = text;
+                if (entries.Count >= MaxEntries) entries.Clear();
+                Resolutions++;
+                var resolved = Resolve(text);
+                if (resolved?.Source?.Costs == null || resolved.Source.Costs.Count == 0) resolved = null;
+                entries[text] = entry = new Entry { Objective = resolved };
             }
+            var objective = entry.Objective;
+            if (objective == null) return null;
 
             int? toMake = objective.ToMake();
             if (toMake == 0) return null;
-            if (cached != null && lastToMake == toMake) return cached;
+            if (entry.Cached != null && entry.LastToMake == toMake) return entry.Cached;
 
             // Round up whole crafts once, not each ingredient. Use 64-bit arithmetic
             // for multi-output recipes and large uint cost amounts.
@@ -118,24 +161,36 @@ namespace InferSSD
                 if (cost == null || cost.Amount == 0) return null;
                 result.Rows.Add(new Ingredient(cost, cost.Name ?? cost.Key, cost.Amount * crafts));
             }
-            lastToMake = toMake;
-            return cached = result;
+            var chain = objective.Chain;
+            if (chain != null)
+            {
+                result.Scope = toMake.HasValue ? $"{toMake.Value} to make" : "per craft";
+                result.Machine = new Stage(chain.Machine.Name, chain.Machine.Icon);
+                result.Output = objective.Total.HasValue
+                    ? new Product(source, objective.Total.Value, true, objective.Done ?? 0)
+                    : new Product(source, objective.Remaining.HasValue && objective.CreditInventory ? objective.Remaining.Value : -1, false, 0);
+                if (chain.HasDestination) result.Destination = new Stage(chain.DestinationName, chain.DestinationIcon);
+            }
+            entry.LastToMake = toMake;
+            return entry.Cached = result;
         }
 
         // Only interpret the counter attached to a verified mission phrase. Never
         // multiply by chapter numbers, dimensions, ingredient counts or unrelated ratios.
-        private static int? Progress(string text, string marker, bool parenthesized)
+        private static int? Progress(string text, string marker, bool parenthesized) =>
+            Progress(text, marker, parenthesized, out int done, out int total) ? total - done : (int?)null;
+
+        private static bool Progress(string text, string marker, bool parenthesized, out int done, out int total)
         {
+            done = total = 0;
             int i = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (i < 0) return null;
+            if (i < 0) return false;
             string tail = text.Substring(i + marker.Length);
             var match = Regex.Match(tail, parenthesized
                 ? @"^\s*\(\s*([0-9]+)\s*/\s*([0-9]+)\s*\)\.?\s*$"
                 : @"^\s*([0-9]+)\s*/\s*([0-9]+)\.?\s*$");
-            if (!match.Success || !int.TryParse(match.Groups[1].Value, out int done) ||
-                !int.TryParse(match.Groups[2].Value, out int total) || total <= 0 || done > total)
-                return null;
-            return total - done;
+            return match.Success && int.TryParse(match.Groups[1].Value, out done) &&
+                int.TryParse(match.Groups[2].Value, out total) && total > 0 && done <= total;
         }
 
         private static CraftData ByKey(string key, string set = "Manufacturer")
@@ -156,12 +211,17 @@ namespace InferSSD
                 if (!GenericAutoCrafterNew.mMachinesByKey.TryGetValue("ConveyorCrafter", out var machine) ||
                     machine?.Recipe?.CraftedKey != "RegularConveyorBelt" || machine.OptionalIngredients)
                     return null;
-                return new Objective(machine.Recipe, "Conveyor Crafter inputs",
-                    Progress(text, feed + ". Belts:", false));
+                var belts = new Objective(machine.Recipe, "Conveyor Crafter inputs", Progress(text, feed + ". Belts:", false));
+                if (Progress(text, feed + ". Belts:", false, out int done, out int total))
+                {
+                    belts.Done = done;
+                    belts.Total = total;
+                }
+                // The generic resolver must reach the same native recipe; otherwise keep the v0.1.3 rows only.
+                var chain = ProductionChain.Resolve(text);
+                if (chain?.Recipe == machine.Recipe) belts.Chain = chain;
+                return belts;
             }
-            if (text.Contains("Feed Copper Wire into a Coiler Plant. Collect 20 Copper Coils for a Servomotor Maker.", StringComparison.OrdinalIgnoreCase))
-                return new Objective(ByKey("copper coil", "Coiler"), "Copper Coils", 20, true);
-            if (IsFeed(text)) return null;
 
             // Chapter 4 actually counts placed Extractor_Motor and WaypointMachine
             // value 1. The first label is NOT the OreExtractor_Key recipe.
@@ -183,6 +243,19 @@ namespace InferSSD
                 return new Objective(ByKey("Orbital Energy Transmitter Component"), "Transmitter components", target, true);
             }
 
+            // Machine production objectives, e.g. "Feed Copper Wire into a Coiler Plant. Collect 20 Copper Coils
+            // for a Servomotor Maker." Everything shown comes from native data. A target exists only when the
+            // quest number equals the destination recipe's native cost, and is then counted in the inventory
+            // (MissionManager.StarterServoText tests GetItemCount(CopperCoil) < 20 for this example).
+            var production = ProductionChain.Resolve(text);
+            if (production != null)
+            {
+                var r = production.Recipe;
+                return new Objective(r, r.CraftedName ?? r.CraftedKey, production.Target, production.Target.HasValue)
+                    { Chain = production };
+            }
+            if (IsFeed(text)) return null;
+
             CraftData best = null;
             int length = 0;
             foreach (var set in CraftData.mRecipesForSet.Values)
@@ -201,6 +274,17 @@ namespace InferSSD
                 }
             }
             return best == null ? null : new Objective(best, best.CraftedName ?? best.CraftedKey);
+        }
+
+        // Inventory count of a recipe's output; -1 when the output is neither an item nor a block.
+        private static int Held(CraftData source)
+        {
+            var inventory = WorldScript.mLocalPlayer.mInventory;
+            return source.CraftableItemType >= 0
+                ? inventory.GetItemCount(source.CraftableItemType, false, false)
+                : source.CraftableCubeType != 0
+                    ? inventory.GetCubeTypeCountValue(source.CraftableCubeType, source.CraftableCubeValue)
+                    : -1;
         }
 
         private static int GetPlayerItemCount(CraftCost cost)

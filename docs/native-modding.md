@@ -35,6 +35,23 @@ Owner-confirmed at 3840 × 2160 before release: bottom-right position, border al
 - **Overlap.** The native hotbar is about 888 × LowerHudHotbarScale wide and centred. At 2560 × 1440 it is scaled ×2 and reaches under the panel. The same happens at 4:3 and 5:4. The panel then rests 8 units above the hotbar's top edge instead. At 1920 × 1080, 1920 × 1200, 3440 × 1440 and 3840 × 2160, the bottom edges align. A box wider than 90% of the screen is ignored for this rule. Until the hotbar is measured, the bottom offset is 22/1080 of the screen.
 - **Diagnostics.** Each distinct accepted measurement logs `[QuestAssistant] hotbar anchor <screen> box=<rect> frameInset=<units> panel=<rect>`. With the guard, it should appear once per world or resolution, not after every scanner cycle.
 
+## v0.1.4 production chains
+
+Missions are not data records. `MissionManager` builds each objective string in code from `MISSION_*` language keys and checks progress there, e.g. `StarterServoText` shows `MISSION_Starter_MakeCoils` while `GetItemCount(CopperCoil) < 20`. [ProductionChain.cs](../QuestAssistant/src/ProductionChain.cs) therefore uses the text only to select native entities. Every name, amount, target and icon comes from the game's own data:
+
+| Element | Native source |
+| --- | --- |
+| Production machines | `CraftData.mRecipeSets` (`MachineKey` → `TerrainData.GetCubeByKey`, aliases `RecipeSet.Name`) with `CraftData.mRecipesForSet[set.Id]`; and every `GenericAutoCrafterNew.mMachinesByKey` entry (terrain value `Value`, alias `FriendlyName`, one `Recipe`). The Manufacturer set is excluded as a crafting station; `OptionalIngredients` auto-crafters are excluded because their costs are alternatives. |
+| Names | Linked `CraftedName` / `CraftCost.Name` (MaterialData), terrain value names. Mission wording differs from native names ("Clock Maker" vs "Crystal Clock Maker", "Servomotor" vs "ServoMotor"), hence the aliases and case-insensitive whole-word matching with an optional plural s. A name inside a longer named occurrence does not count. |
+| Recipe choice | A recipe set needs its product and a fed ingredient named. A single-recipe auto-crafter needs its product or an ingredient that is not also one of the machine's own build costs ("Build a Servomotor Maker with 20 Copper Coils" is a craft objective). Ranking: named product, then number of named ingredients; an equal second candidate means ambiguous → no chain. |
+| Destination | A different entity named in the text that natively consumes the product: a cost of the recipe that crafts it, or an input of its auto-crafter recipe. |
+| Target | Only a number written directly before the product that equals the destination recipe's cost (20 = `servomotormaker_cs` CopperCoil). Then counted in the inventory, as the mission does. Belts keep the verified `Belts: x/y` production counter. Nothing else gets a quantity. |
+| Icons | Item `Sprite` (ItemManager.GetItemIcon) or `TerrainData.GetIconNameForValue`, then `RecipeSet.Icon` (as HandbookManager uses). Empty terrain IconName defaults to the Name at load. `ResearchIconAtlas.Resolve` returns NoIcon for unknown keys, so HudView checks `atlas.Entries` and `ModManager.mBlockPreviewTexturesByKey` first and otherwise leaves the slot empty with a one-time log warning. |
+
+**VERIFIED STATIC** — Scanning all 256 `MISSION_*` strings of the 1.00d English language file yields 10 chains (coils, belts, tin stamping, iron pipes, crystal clocks, steel alloy bars, enriched coal, resin-infused coal, advanced machine blocks, composite fuel). The other 246 texts produce exactly the v0.1.3 rows. All 36 chain rows resolve to keys present in the extracted atlas (1,020 entries, [tests/AtlasKeys.py](../tests/AtlasKeys.py)). **VERIFIED IN-GAME** — owner test of v0.1.4 before release. **UNVERIFIED** — other languages, later-chapter chains in a real save.
+
+Each mission text is resolved once and cached (negative results included, 32 entries, cleared per world). v0.1.3 re-scanned all recipes for every unsupported tracker row on every 0.25 s refresh.
+
 ## Recipe, inventory and icon paths
 
 [QuestEngine.cs](../QuestAssistant/src/QuestEngine.cs) is the active resolver. The older [RecipeResolver.cs](../QuestAssistant/src/RecipeResolver.cs) remains in the preserved source but is not attached by Register. Do not rely on its filesystem search.
@@ -42,7 +59,7 @@ Owner-confirmed at 3840 × 2160 before release: bottom-right position, border al
 | Need | Verified approach |
 | --- | --- |
 | Craft or place | Search CraftData.mRecipesForSet values. Prefer the longest matching CraftedName, with CraftedKey as fallback. Read CraftCost entries from Costs. Amount is the amount per recipe, not a quest total. |
-| Supply | Classify Feed/Supply before item matching. For the specific Chapter 2 objective, the local Default/Data/GenericAutoCrafter/ConveyorCrafter.xml defines one BasicConveyorBelt, one TinPlate and one CopperWire per RegularConveyorBelt. Since v0.1.2 the plugin uses the linked recipe from GenericAutoCrafterNew.mMachinesByKey["ConveyorCrafter"].Recipe. The Coiler recipe set supplies the separate Copper Coil objective. |
+| Supply | Since v0.1.4 a recognised production chain is resolved first (above); remaining Feed/Supply texts are hidden. Classify Feed/Supply before item matching. For the specific Chapter 2 objective, the local Default/Data/GenericAutoCrafter/ConveyorCrafter.xml defines one BasicConveyorBelt, one TinPlate and one CopperWire per RegularConveyorBelt. Since v0.1.2 the plugin uses the linked recipe from GenericAutoCrafterNew.mMachinesByKey["ConveyorCrafter"].Recipe. The Coiler recipe set supplies the separate Copper Coil objective. |
 | Inventory | Read WorldScript.mLocalPlayer.mInventory. For ItemType ≥ 0 use GetItemCount(ItemType, false, false); otherwise for a nonzero CubeType use GetCubeTypeCountValue(CubeType, CubeValue). Cache resolved costs per world, never counts. Unknown counts display as ?, not zero. |
 | Icon key | Use ItemManager.GetItemIcon(ItemType) for items, TerrainData.GetIconNameForValue(CubeType, CubeValue) for blocks. Check array bounds. A recipe key is not necessarily a sprite name. |
 | Texture and UV | Load ResearchIconAtlas from the ResearchIconAtlas resource, as InventoryToolkitSurface does. Resolve the key, assign both texture and UV rectangle to a UI Toolkit Image and mark it dirty. The game can return a fallback for missing keys; verify actual icons visually. |
@@ -68,7 +85,7 @@ Owner-confirmed at 3840 × 2160 before release: bottom-right position, border al
 
 The owner confirmed the [in-game result](screenshots/quest-assistant-v0.1.2.png): at 0/5, Basic Conveyor Belt 9/5 is sufficient, while Tin Plate 2/5 and Copper Wire 1/5 are short. Only this example has owner confirmation for the new calculation. The [22 offline checks](../README.md#regression-checks) exercise other cases with simulated state.
 
-Update existing Workshop item 3860583670 for app 1038080, never create another entry for this mod. Keep WorkshopFileId.config in the parent of the numbered directory. Unlike a local installation, the Workshop content root is the contents of that directory: the manifest, renamed DLL and SteamPreview.png. Use the release name, not a test label. Keep visibility unchanged. The main preview and gallery are separate: replace existing gallery slots rather than appending stale duplicates. Keep each uploaded preview below 1 MB. Use only the mod DLL; its referenced assemblies ship with the game.
+Update existing Workshop item 3860583670 for app 1038080, never create another entry for this mod. The reproducible procedure and tool are in [workshop-publishing.md](workshop-publishing.md). Keep WorkshopFileId.config in the parent of the numbered directory. Unlike a local installation, the Workshop content root is the contents of that directory: the manifest, renamed DLL and SteamPreview.png. Use the release name, not a test label. Keep visibility unchanged. The main preview and gallery are separate: replace existing gallery slots rather than appending stale duplicates. Keep each uploaded preview below 1 MB. Use only the mod DLL; its referenced assemblies ship with the game.
 
 ## Build, deploy and verify
 
