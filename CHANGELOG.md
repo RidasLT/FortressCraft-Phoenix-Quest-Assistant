@@ -11,7 +11,7 @@
 - Each mission text is analysed once and cached. v0.1.3 re-analysed unsupported tracker rows on every refresh.
 - Unchanged: bottom-right position aligned with the hotbar, upward expansion, HUD visibility synchronization, design and quantity colors.
 - Tests: 107 offline checks (40 from v0.1.3 + 67 new) on the real installed catalog. Owner-tested in-game.
-- Release DLL SHA-256 `59DE17C9EF719F94AAB57E2D7595BBBCD1E416DA38E259B60DCF0C6CA046ED54`. Workshop item 3860583670 updated.
+- Owner-tested and published DLL SHA-256 `59DE17C9EF719F94AAB57E2D7595BBBCD1E416DA38E259B60DCF0C6CA046ED54`; Workshop item 3860583670 updated. A rebuild at tag v0.1.4 differs only in the embedded commit id (`AssemblyInformationalVersion`); see [workshop-publishing.md](docs/workshop-publishing.md#procedure).
 
 ## v0.1.3 — HUD Improvements
 

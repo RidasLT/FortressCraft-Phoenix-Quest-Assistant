@@ -44,6 +44,8 @@ Push-Location .\tools\WorkshopUpdate\bin\Release\net8.0
 Pop-Location
 ```
 
+**DLL identity.** The .NET SDK writes the current git commit into `AssemblyInformationalVersion` (`0.1.4+<commit>`), so the DLL hash changes whenever HEAD changes, even with identical code. Build the owner's test DLL and the Workshop DLL from the same HEAD, or publish the exact tested file, and commit afterwards. For v0.1.4 the tested and published DLL (`59DE17C9…ED54`) was built on base commit 08de85c with the release changes uncommitted. A rebuild at tag v0.1.4 gives `A33C14DE…F9FD`, which differs only in that attribute (checked by decompiling both).
+
 `submit` exits 0 only if all of these hold:
 
 - Steam returned `k_EResultOK`.
